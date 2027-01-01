@@ -1,0 +1,40 @@
+name: Build SolidCraft IPA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: xcode-27
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: SvenCarstensen/solidcraft
+          ref: 7529304a6a90074282b1a7acc40eddedcfd2c532
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          command -v rustup || { brew install rustup; echo "$(brew --prefix rustup)/bin" >> "$GITHUB_PATH"; export PATH="$(brew --prefix rustup)/bin:$PATH"; }
+          rustup toolchain install 1.99.1 --profile minimal
+          rustup target add --toolchain 1.99.1 aarch64-apple-ios
+      - name: Build the app
+        env:
+          IPAD_BUILD_PROFILE: release
+          IPAD_BUNDLE_ID: io.solidcraft.ipad.sideload
+          IPAD_OUTPUT_DIR: ${{ github.workspace }}/out
+          CARGO_BUILD_JOBS: "3"
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_DEBUG: "0"
+        run: packaging/ios/build.sh device
+      - name: Package as IPA
+        run: |
+          mkdir -p ipa/Payload
+          cp -R out/device/SolidCraft.app ipa/Payload/
+          cd ipa
+          zip -qry SolidCraft-iPad-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SolidCraft-iPad-unsigned
+          path: ipa/SolidCraft-iPad-unsigned.ipa
+          if-no-files-found: error
