@@ -1,0 +1,72 @@
+name: Build OrcaSlicer IPA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: xcode-27
+    timeout-minutes: 350
+    env:
+      DEP_JOBS: "3"
+      JOBS: "3"
+      ORCA_KINDS: device
+    defaults:
+      run:
+        working-directory: ipad
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: JoeBobtx/OrcaSlicer-for-iPad
+          ref: 38a6f83c8d7856d65a99d118f39c3893e0482c7d
+          persist-credentials: false
+      - name: Install tools
+        run: |
+          brew install cmake ninja autoconf automake libtool
+          xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+          xcodebuild -version
+          df -h .
+      - name: Get sketch solver and Python
+        run: |
+          curl -fL --retry 3 -o slvs.zip https://github.com/JacobStoren/SolveSpaceLib/archive/4d8704523e4bf212fadf5189f92484244f670fea.zip
+          echo "1c4bdde9c3c6ef20ea4b50b73601de56769f2eb131b36927d7c6489f102e6c30  slvs.zip" | shasum -a 256 -c
+          unzip -q slvs.zip -d Vendor
+          mv Vendor/SolveSpaceLib-4d8704523e4bf212fadf5189f92484244f670fea Vendor/SolveSpaceLib
+          curl -fL --retry 3 -o python.tar.gz https://github.com/beeware/Python-Apple-support/releases/download/3.12-b15/Python-3.12-iOS-support.b15.tar.gz
+          echo "d501a2c298ad6b9f03b7352a98571b0cb3a54945f89cb49a3be00d1b891c36a8  python.tar.gz" | shasum -a 256 -c
+          mkdir -p DepsBuild/PythonIOS
+          tar -xzf python.tar.gz -C DepsBuild/PythonIOS
+          rm slvs.zip python.tar.gz
+      - name: Build libraries
+        run: |
+          Scripts/build-deps-ios.sh device
+          rm -rf DepsBuild/build-device
+      - name: Build slicing engine
+        run: Scripts/build-libslic3r-ios.sh device
+      - name: Build and pack core
+        run: |
+          Scripts/build-orcacore.sh device
+          Scripts/build-orcacore.sh package
+      - name: Build the app
+        run: |
+          sed -i '' 's/^PRODUCT_BUNDLE_IDENTIFIER = .*/PRODUCT_BUNDLE_IDENTIFIER = com.ducky125.orcaslicer/' App/Config/Signing.xcconfig
+          Scripts/app-install-device.sh --link-check
+      - name: Package as IPA
+        run: |
+          mkdir -p ipa/Payload
+          cp -R build/app/device/Release-iphoneos/OrcaSlicerPad.app ipa/Payload/
+          cd ipa
+          zip -qry OrcaSlicer-iPad-unsigned.ipa Payload
+          ls -lh OrcaSlicer-iPad-unsigned.ipa
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OrcaSlicer-iPad-unsigned
+          path: ipad/ipa/OrcaSlicer-iPad-unsigned.ipa
+          if-no-files-found: error
+      - name: Save logs if it failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: orca-build-logs
+          path: ipad/DepsBuild/logs
+          if-no-files-found: ignore
